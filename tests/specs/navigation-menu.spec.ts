@@ -781,6 +781,43 @@ test.describe("nested", () => {
     await expect(link(page, "Courses")).toBeHidden()
     await expect(link(page, "Blog")).toBeHidden()
   })
+
+  for (const viewport of ["", "none"]) {
+    for (const action of ["click", "tap"] as const) {
+      test(`pressing an open nested trigger again closes its panel (${action}, viewport ${viewport || "shared"})`, async ({
+        browser,
+        framework,
+        baseURL,
+      }) => {
+        const context = await browser.newContext({
+          hasTouch: action === "tap",
+          baseURL,
+        })
+        const page = await context.newPage()
+        await page.goto(
+          `/?fixture=navigation-menu&framework=${framework}&nested=&delay=2000${viewport ? "&viewport=none" : ""}`
+        )
+        await page.locator("body[data-mounted]").waitFor({ state: "attached" })
+        await trigger(page, "Resources")[action]()
+        await expect(trigger(page, "Learn")).toBeVisible()
+        await trigger(page, "Learn")[action]()
+        await expect(trigger(page, "Learn")).toHaveAttribute(
+          "aria-expanded",
+          "true"
+        )
+        await trigger(page, "Learn")[action]()
+        await expect(trigger(page, "Learn")).toHaveAttribute(
+          "aria-expanded",
+          "false"
+        )
+        await expect(trigger(page, "Resources")).toHaveAttribute(
+          "aria-expanded",
+          "true"
+        )
+        await context.close()
+      })
+    }
+  }
 })
 
 test.describe("web.css", () => {

@@ -1593,6 +1593,16 @@ function createPopupLayer<
           if (press && own.contains(target, press)) {
             return
           }
+          // WebKit moves focus off a pressed button onto a focusable ancestor
+          // on mousedown, which is this press, not focus leaving.
+          const pressed = press?.target as Node | undefined
+          if (
+            pressed &&
+            layerContains(own, pressed) &&
+            composedContains(target, pressed)
+          ) {
+            return
+          }
           options.close("focus-out", { event, focus: false })
         }),
         // Tab out of the page lands on the body, which fires no focusin. Other
