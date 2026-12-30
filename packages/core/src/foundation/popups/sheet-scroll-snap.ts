@@ -57,6 +57,9 @@ function createScrollSnapDriver(options: SheetDriverOptions) {
   const view = doc.defaultView ?? window
   let state: SheetState = initialState(0, -1)
   let extentAtTop = 0
+  let laidOutDismissible = true
+  let openedDismissible = true
+  let adjustedScroll: number | null = null
   let markers: HTMLElement[] = []
   let flip: {
     animation: Animation
@@ -124,6 +127,7 @@ function createScrollSnapDriver(options: SheetDriverOptions) {
       host,
       "touchstart",
       () => {
+        syncDismissible()
         touching = true
         restMissed = false
         if (flip && !closing) {
@@ -155,6 +159,7 @@ function createScrollSnapDriver(options: SheetDriverOptions) {
 
   function layout() {
     const config = options.config()
+    laidOutDismissible = config.dismissible
     extentAtTop = config.dismissible
       ? -toolbarBleed
       : config.snapPoints[0].extent - overscrollRoom
@@ -195,7 +200,42 @@ function createScrollSnapDriver(options: SheetDriverOptions) {
     return el
   }
 
+  // Markers follow dismissible only when laid out, so a change while open
+  // leaves a closed snap that a swipe can rest on, offscreen.
+  function syncDismissible() {
+    const dismissible = options.config().dismissible
+    // A sheet opened without dismissal keeps that layout if it is made
+    // dismissible later, so it still rests at its lowest detent (#1412).
+    if (
+      closing ||
+      dismissible === laidOutDismissible ||
+      (dismissible && !openedDismissible)
+    ) {
+      return
+    }
+    const shown = host.scrollTop + extentAtTop
+    layout()
+    const next = Math.max(0, shown - extentAtTop)
+    if (flip) {
+      flip.scrollTop = next
+      return
+    }
+    if (host.scrollTop !== next) {
+      adjustedScroll = next
+      host.scrollTop = next
+    }
+    followScroll()
+    trackScroll()
+  }
+
   function onScroll() {
+    if (adjustedScroll !== null) {
+      const expected = adjustedScroll
+      adjustedScroll = null
+      if (Math.abs(host.scrollTop - expected) < 1) {
+        return
+      }
+    }
     // A browser can scroll the host while the sheet moves, like iOS Safari when
     // the keyboard leaves during an open, which would leave it below the screen.
     if (flip) {
@@ -226,6 +266,7 @@ function createScrollSnapDriver(options: SheetDriverOptions) {
   // A gesture that scrolled only a list inside the sheet stops counting once it
   // ends, so a later scroll from code isn't taken for it.
   function onWheel(event: WheelEvent) {
+    syncDismissible()
     if (wheelRest.wheel(event, true)) {
       onGesture()
     }
@@ -293,7 +334,22 @@ function createScrollSnapDriver(options: SheetDriverOptions) {
       restTimer = view.setTimeout(onRest, restTimeout)
       return
     }
+    syncDismissible()
     const config = options.config()
+    // dismissible can turn false during a swipe, after the closed marker was
+    // still there, so a non-dismissible sheet that rests below its detent springs back.
+    if (
+      !config.dismissible &&
+      targetId !== null &&
+      scrollExtent() < config.snapPoints[0].extent - 2
+    ) {
+      const resting =
+        config.snapPoints.find((point) => point.id === targetId) ??
+        config.snapPoints[0]
+      return animateTo(resting.extent, scrollExtent(), performance.now(), () =>
+        settle(resting.id)
+      )
+    }
     // A scroll from code, like `scrollIntoView`, never closes the sheet. One
     // that reveals a focused field moves it to the nearest snap point.
     const resting = config.snapPoints.find((point) => point.id === targetId)
@@ -533,6 +589,7 @@ function createScrollSnapDriver(options: SheetDriverOptions) {
       stopScroll?.()
       targetId = id
       layout()
+      openedDismissible = laidOutDismissible
       const point = options.config().snapPoints.find((entry) => entry.id === id)
       if (!point) {
         return
